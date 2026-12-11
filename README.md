@@ -35,7 +35,7 @@ prompt (schema) ──►  Qwen2.5 LLM decoder (M-RoPE)  + LoRA adapters        
 
 ## Usage
 
-Easiest: open [`notebooks/receipt_vlm_colab.ipynb`](notebooks/receipt_vlm_colab.ipynb) in Colab with an L4 or A100 GPU.
+Easiest: open [`notebooks/receipt_vlm.ipynb`](notebooks/receipt_vlm.ipynb) in Colab with an L4 or A100 GPU.
 
 ```bash
 pip install -r requirements.txt
