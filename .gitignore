@@ -6,3 +6,10 @@ predictions/
 .ipynb_checkpoints/
 .venv/
 *.zip
+
+# LaTeX build files
+report/*.pdf
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc

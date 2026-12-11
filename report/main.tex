@@ -1,0 +1,715 @@
+% Báo cáo project môn Nhập môn Thị giác máy tính
+% Biên dịch: pdfLaTeX (mặc định trên Overleaf)
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage[hidelinks]{hyperref}
+\sloppy
+
+\setlength{\parskip}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\graphicspath{{figures/}}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true,
+}
+
+% Ghi chú phần cần bổ sung (xóa trước khi nộp)
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+\begin{document}
+
+% ================================================================
+\begin{titlepage}
+\centering
+{\large TRƯỜNG \todo{tên trường}\par}
+{\large KHOA \todo{tên khoa}\par}
+\vspace{2.5cm}
+{\Large \textbf{PROJECT MÔN HỌC NHẬP MÔN THỊ GIÁC MÁY TÍNH}\par}
+\vspace{1cm}
+{\LARGE \textbf{TÌM HIỂU QWEN2.5-VL VÀ ỨNG DỤNG FINE-TUNE\\[4pt]
+TRÍCH XUẤT THÔNG TIN HÓA ĐƠN}\par}
+\vspace{0.6cm}
+{\large Chủ đề: Multi-modal Models / Vision-Language Models (VLM)\par}
+\vspace{2.5cm}
+\begin{tabular}{ll}
+Giảng viên hướng dẫn: & \todo{tên giảng viên} \\[4pt]
+Sinh viên thực hiện: & \todo{Họ tên -- MSSV} \\
+                     & \todo{Họ tên -- MSSV} \\
+                     & \todo{Họ tên -- MSSV} \\[4pt]
+Mã nguồn: & \url{https://github.com/Wuaan2/receipt-vlm}
+\end{tabular}
+\vfill
+{\large \todo{Thành phố}, tháng 12 năm 2026\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ================================================================
+\section*{Tóm tắt}
+\addcontentsline{toc}{section}{Tóm tắt}
+
+Báo cáo trình bày tổng quan về học đa phương thức (Multi-modal Learning) và các mô hình
+thị giác--ngôn ngữ (Vision-Language Models, VLM), khảo sát ba mô hình tiêu biểu là CLIP,
+BLIP-2 và Qwen2.5-VL, sau đó phân tích chuyên sâu kiến trúc và phương pháp huấn luyện của
+Qwen2.5-VL. Trên cơ sở đó, nhóm xây dựng ứng dụng \emph{trích xuất thông tin có cấu trúc từ
+ảnh hóa đơn} (hướng Document Understanding): mô hình nhận ảnh hóa đơn và trả về JSON gồm
+danh sách món hàng, số lượng, đơn giá, các khoản phụ phí và tổng tiền.
+
+Nhóm fine-tune Qwen2.5-VL-3B-Instruct bằng LoRA trên tập dữ liệu CORD-v2, chỉ huấn luyện
+khoảng 0{,}79\% tham số (29{,}9 triệu) trong khi giữ nguyên bộ mã hóa ảnh. Trên tập test gồm 100
+hóa đơn, Field F1 tăng từ 0{,}491 (zero-shot) lên 0{,}853 sau fine-tune, precision tăng từ
+0{,}381 lên 0{,}881 và tỷ lệ lỗi ký tự (CER) giảm từ 1{,}300 xuống 0{,}053. Ứng dụng demo
+được xây dựng bằng Gradio, cho phép so sánh trực tiếp mô hình gốc và mô hình đã fine-tune.
+
+% ================================================================
+\section{Giới thiệu}
+
+\subsection{Bối cảnh}
+Các mô hình thị giác máy tính truyền thống thường được thiết kế cho một nhiệm vụ cố định:
+phân loại ảnh dự đoán một nhãn trong tập hữu hạn, phát hiện đối tượng dự đoán hộp bao và
+nhãn lớp. Khi bài toán thay đổi (thêm lớp mới, đổi định dạng đầu ra), mô hình phải được
+thiết kế và huấn luyện lại. Vision-Language Models kết hợp thông tin hình ảnh với ngôn ngữ
+tự nhiên, cho phép mô tả nhiệm vụ bằng câu lệnh (prompt) và sinh đầu ra dưới dạng văn bản
+tùy ý. Nhờ đó, một mô hình duy nhất có thể nhận diện, mô tả, hỏi đáp và trích xuất thông
+tin từ ảnh.
+
+Trích xuất thông tin từ hóa đơn là bài toán thực tế điển hình: doanh nghiệp cần số hóa
+hóa đơn cho kế toán, ứng dụng quản lý chi tiêu cần đọc hóa đơn mua sắm. Cách tiếp cận
+truyền thống gồm nhiều bước rời rạc (phát hiện vùng chữ, nhận dạng ký tự OCR, rồi gán nhãn
+trường thông tin), mỗi bước có thể gây lỗi lan truyền. VLM cho phép giải bài toán theo kiểu
+đầu cuối (end-to-end): ảnh vào, JSON ra.
+
+\subsection{Mục tiêu và đóng góp}
+\begin{itemize}[nosep]
+  \item Trình bày tổng quan về Multi-modal Learning và VLM; khảo sát CLIP, BLIP-2 và Qwen2.5-VL.
+  \item Phân tích chuyên sâu kiến trúc, luồng dữ liệu và phương pháp huấn luyện của Qwen2.5-VL.
+  \item Fine-tune Qwen2.5-VL-3B bằng LoRA cho bài toán trích xuất thông tin hóa đơn trên CORD-v2,
+        đánh giá định lượng so với mô hình zero-shot và phân tích lỗi.
+  \item Xây dựng ứng dụng demo bằng Gradio; công bố mã nguồn tại
+        \url{https://github.com/Wuaan2/receipt-vlm}.
+\end{itemize}
+
+% ================================================================
+\section{Phần A -- Tổng quan về Multi-modal Models và VLM}
+
+\subsection{Multi-modal Learning}
+
+\paragraph{Khái niệm.}
+\emph{Modality} (phương thức) là một dạng dữ liệu biểu diễn thông tin, ví dụ ảnh, văn bản,
+âm thanh, video, dữ liệu cảm biến (LiDAR, độ sâu) hay chuỗi thời gian.
+\emph{Multi-modal Learning} là lĩnh vực nghiên cứu các mô hình học từ nhiều phương thức
+cùng lúc, nhằm tận dụng thông tin bổ sung lẫn nhau giữa chúng. Chẳng hạn, một bức ảnh hóa
+đơn chứa bố cục trực quan (vị trí các cột, dòng kẻ), còn văn bản chứa ngữ nghĩa (tên món,
+giá tiền); kết hợp hai nguồn giúp hiểu tài liệu chính xác hơn so với chỉ dùng một nguồn.
+
+\paragraph{Unimodal và Multi-modal.}
+Mô hình đơn phương thức (unimodal) chỉ xử lý một loại dữ liệu, ví dụ ResNet cho ảnh hay BERT
+cho văn bản. Mô hình đa phương thức xử lý đồng thời nhiều loại dữ liệu và phải giải quyết
+thêm ba vấn đề: (i) \emph{biểu diễn} --- mã hóa mỗi phương thức thành vector; (ii)
+\emph{căn chỉnh} (alignment) --- xác định phần nào của ảnh tương ứng với phần nào của văn
+bản; (iii) \emph{kết hợp} (fusion) --- trộn thông tin để đưa ra dự đoán chung.
+
+\begin{table}[h]
+\centering
+\caption{So sánh mô hình đơn phương thức và đa phương thức}
+\begin{tabularx}{\textwidth}{>{\raggedright}p{3.2cm}XX}
+\toprule
+ & \textbf{Unimodal} & \textbf{Multi-modal} \\
+\midrule
+Đầu vào & Một loại dữ liệu & Hai hay nhiều loại dữ liệu \\
+Ví dụ & ResNet, YOLO, BERT & CLIP, BLIP-2, LLaVA, Qwen2.5-VL, GPT-4o \\
+Đầu ra & Thường cố định (nhãn, hộp bao) & Linh hoạt (văn bản tự do, JSON, tọa độ) \\
+Nhiệm vụ mới & Cần huấn luyện lại & Có thể mô tả bằng prompt (zero-shot) \\
+Thách thức & Biểu diễn một nguồn & Biểu diễn, căn chỉnh và kết hợp nhiều nguồn \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Các phương pháp kết hợp thông tin (Fusion).}
+\begin{itemize}[nosep]
+  \item \textbf{Early fusion}: ghép dữ liệu hoặc đặc trưng mức thấp của các phương thức ngay từ
+        đầu rồi xử lý chung bằng một mạng. Qwen2.5-VL và LLaVA thuộc nhóm này ở mức token:
+        token ảnh và token văn bản được nối thành một chuỗi duy nhất đưa vào mô hình ngôn ngữ.
+  \item \textbf{Late fusion}: mỗi phương thức có bộ mã hóa riêng, chỉ kết hợp ở mức đầu ra hoặc
+        vector biểu diễn cuối cùng (ví dụ tích vô hướng). CLIP là ví dụ tiêu biểu.
+  \item \textbf{Intermediate/hybrid fusion}: các phương thức tương tác ở các tầng trung gian, thường
+        qua cơ chế \emph{cross-attention}, trong đó truy vấn (query) từ một phương thức chú ý tới
+        khóa và giá trị (key/value) của phương thức kia. Ví dụ: Flamingo, Q-Former trong BLIP-2.
+\end{itemize}
+
+\paragraph{Các bài toán phổ biến trong Multi-modal AI.}
+Image captioning (sinh mô tả ảnh), Visual Question Answering (hỏi đáp về ảnh), image--text
+retrieval (tìm kiếm ảnh bằng văn bản và ngược lại), visual grounding (định vị đối tượng theo
+mô tả), document understanding (hiểu tài liệu, hóa đơn, biểu mẫu), video understanding,
+text-to-image generation, và speech--vision (ví dụ mô tả video kèm âm thanh).
+
+\subsection{Tổng quan về Vision-Language Models}
+
+\paragraph{Khái niệm và vai trò.}
+VLM là mô hình học biểu diễn chung cho ảnh và ngôn ngữ, có thể (i) đánh giá mức độ tương
+đồng giữa ảnh và văn bản, hoặc (ii) sinh văn bản có điều kiện theo ảnh. Vai trò quan trọng
+nhất của VLM là biến ngôn ngữ thành \emph{giao diện chung} cho các bài toán thị giác: thay vì
+một mô hình cho mỗi nhiệm vụ, người dùng mô tả nhiệm vụ bằng câu lệnh.
+
+\paragraph{So với phân loại ảnh và phát hiện đối tượng truyền thống.}
+Phân loại ảnh và phát hiện đối tượng làm việc với \emph{tập nhãn đóng}: mô hình chỉ nhận biết
+các lớp có trong tập huấn luyện, đầu ra là xác suất trên các lớp cố định hoặc hộp bao. Bài
+toán vision--language làm việc với \emph{tập từ vựng mở}: đầu vào có thêm văn bản (câu hỏi,
+mô tả), đầu ra là văn bản tự do, nên mô hình phải hiểu cả ngữ nghĩa câu và quan hệ giữa các
+đối tượng (``người \emph{bên trái} chiếc xe'', ``tổng tiền \emph{sau} giảm giá'').
+
+\paragraph{Các hướng tiếp cận chính.}
+\begin{itemize}[nosep]
+  \item \textbf{Contrastive Learning}: huấn luyện hai bộ mã hóa sao cho vector của cặp ảnh--văn bản
+        khớp nhau thì gần nhau, không khớp thì xa nhau (CLIP, ALIGN). Mạnh cho truy vấn và phân
+        loại zero-shot, nhưng không sinh được văn bản.
+  \item \textbf{Image--Text Matching (ITM)}: bài toán phân loại nhị phân ``ảnh và văn bản có khớp
+        nhau không'', thường dùng cross-attention để mô hình nhìn chi tiết hơn contrastive
+        learning (ALBEF, BLIP).
+  \item \textbf{Image Captioning}: sinh mô tả ảnh theo kiểu tự hồi quy (autoregressive), học bằng
+        hàm mất mát language modeling có điều kiện theo ảnh.
+  \item \textbf{Visual Question Answering}: trả lời câu hỏi về ảnh. Các VLM hiện đại (LLaVA,
+        Qwen2.5-VL) đưa mọi nhiệm vụ về dạng ``hướng dẫn và trả lời'' (instruction following),
+        trong đó captioning, VQA và trích xuất thông tin chỉ khác nhau ở câu lệnh.
+\end{itemize}
+
+\paragraph{Ứng dụng thực tế.}
+Trợ lý cho người khiếm thị (mô tả cảnh vật), tìm kiếm ảnh trong thư viện, kiểm duyệt nội
+dung, số hóa tài liệu và hóa đơn, kiểm tra chất lượng sản phẩm, phân tích ảnh y tế kèm báo
+cáo, tác tử điều khiển giao diện máy tính và điện thoại (GUI agent), xe tự hành.
+
+\subsection{Khảo sát các mô hình tiêu biểu}
+
+\subsubsection{CLIP (OpenAI, 2021)}
+\paragraph{Ý tưởng và kiến trúc.} CLIP~\cite{clip} (Contrastive Language--Image Pre-training) học
+biểu diễn ảnh từ giám sát bằng ngôn ngữ tự nhiên thay vì nhãn lớp. Mô hình gồm hai bộ mã hóa
+độc lập: \emph{image encoder} (ResNet hoặc ViT) và \emph{text encoder} (Transformer). Mỗi bộ
+mã hóa có một lớp chiếu tuyến tính đưa vector về cùng một không gian nhúng chung.
+
+\paragraph{Kết hợp ảnh và ngôn ngữ.} Với một batch gồm $N$ cặp ảnh--văn bản, CLIP tính ma trận
+độ tương đồng cosine $N\times N$ và tối ưu hàm mất mát InfoNCE đối xứng:
+\begin{equation}
+\mathcal{L} = -\frac{1}{2N}\sum_{i=1}^{N}\left[
+\log\frac{e^{s_{ii}/\tau}}{\sum_{j} e^{s_{ij}/\tau}} +
+\log\frac{e^{s_{ii}/\tau}}{\sum_{j} e^{s_{ji}/\tau}}\right],
+\qquad s_{ij} = \frac{\mathbf{v}_i^\top \mathbf{t}_j}{\|\mathbf{v}_i\|\,\|\mathbf{t}_j\|},
+\end{equation}
+trong đó $\mathbf{v}_i$, $\mathbf{t}_j$ là vector ảnh và văn bản, $\tau$ là tham số nhiệt độ
+học được. Đây là kiểu late fusion: hai phương thức chỉ gặp nhau ở tích vô hướng cuối cùng.
+
+\paragraph{Dữ liệu và huấn luyện.} Khoảng 400 triệu cặp ảnh--văn bản thu thập từ Internet
+(tập WIT), batch size rất lớn (32.768).
+
+\paragraph{Khả năng, ưu điểm, hạn chế.} Phân loại zero-shot bằng cách so ảnh với các câu
+``a photo of a \{lớp\}''; truy vấn ảnh--văn bản nhanh vì vector có thể tính trước. Hạn chế:
+không sinh được văn bản, kém ở bài toán cần đếm, suy luận không gian hoặc đọc chữ chi tiết,
+và chỉ biểu diễn toàn ảnh bằng một vector nên mất thông tin cục bộ. Bộ mã hóa ảnh của CLIP
+thường được tái sử dụng trong các VLM sinh văn bản (LLaVA, BLIP-2 dùng biến thể EVA-CLIP).
+
+\subsubsection{BLIP-2 (Salesforce, 2023)}
+\paragraph{Ý tưởng và kiến trúc.} BLIP-2~\cite{blip2} kết nối một image encoder \emph{đóng băng}
+(ViT-g của EVA-CLIP) với một mô hình ngôn ngữ lớn \emph{đóng băng} (OPT hoặc Flan-T5) thông qua
+một mô-đun nhẹ gọi là \emph{Q-Former} (Querying Transformer). Chỉ Q-Former được huấn luyện
+(khoảng 188 triệu tham số), giúp giảm mạnh chi phí so với huấn luyện toàn bộ.
+
+\paragraph{Kết hợp ảnh và ngôn ngữ.} Q-Former dùng 32 vector truy vấn học được; các truy vấn này
+chú ý tới đặc trưng ảnh qua cross-attention và ``chắt lọc'' thông tin thành 32 vector đầu ra.
+Các vector này được chiếu tuyến tính và đưa vào LLM như \emph{soft prompt} đứng trước văn bản.
+
+\paragraph{Huấn luyện.} Hai giai đoạn: (1) học biểu diễn thị giác--ngôn ngữ với ba mục tiêu
+Image--Text Contrastive, Image--Text Matching và Image-grounded Text Generation; (2) học sinh
+văn bản, nối Q-Former với LLM đóng băng. Dữ liệu khoảng 129 triệu ảnh (COCO, Visual Genome,
+CC3M, CC12M, SBU, LAION).
+
+\paragraph{Ưu điểm và hạn chế.} Ưu điểm: hiệu quả tham số, tận dụng được LLM mạnh có sẵn,
+làm tốt captioning và VQA zero-shot. Hạn chế: nén ảnh còn 32 token nên mất chi tiết, kém ở
+đọc chữ và tài liệu độ phân giải cao; độ phân giải đầu vào cố định ($224\times224$).
+
+\subsubsection{Qwen2.5-VL (Alibaba, 2025)}
+Qwen2.5-VL~\cite{qwen25vl} là VLM mã nguồn mở thế hệ mới, gồm các phiên bản 3B, 7B và 72B tham
+số. Mô hình gồm ba thành phần: Vision Encoder (ViT được thiết kế lại, hỗ trợ độ phân giải
+động), MLP Merger nối ảnh vào ngôn ngữ, và LLM Qwen2.5. Khác BLIP-2, toàn bộ token ảnh (sau khi
+gộp) được đưa thẳng vào LLM, nên số token thay đổi theo kích thước ảnh và giữ được chi tiết
+nhỏ như chữ in trên hóa đơn. Mô hình mạnh về OCR, hiểu tài liệu, định vị đối tượng bằng tọa
+độ, hiểu video dài và làm tác tử điều khiển giao diện. Hạn chế: kích thước lớn, suy luận chậm
+hơn các mô hình chuyên biệt; khi dùng zero-shot có thể ``bịa'' thông tin không có trong ảnh
+(hallucination), như nhóm quan sát được trong thực nghiệm ở Mục~\ref{sec:results}. Chi tiết
+kiến trúc được trình bày ở Phần B.
+
+\begin{table}[h]
+\centering
+\caption{So sánh ba mô hình được khảo sát}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright}p{2.8cm}XXX}
+\toprule
+ & \textbf{CLIP} & \textbf{BLIP-2} & \textbf{Qwen2.5-VL} \\
+\midrule
+Loại & Dual encoder (contrastive) & Encoder đóng băng + Q-Former + LLM & Encoder + MLP + LLM \\
+Fusion & Late (tích vô hướng) & Cross-attention qua 32 truy vấn & Early (nối chuỗi token) \\
+Sinh văn bản & Không & Có & Có \\
+Độ phân giải ảnh & Cố định 224/336 & Cố định 224 & Động (giữ tỷ lệ gốc) \\
+Số token ảnh & 1 vector & 32 & Thay đổi, có thể đến hàng nghìn \\
+Dữ liệu huấn luyện & 400 triệu cặp & 129 triệu ảnh & 4{,}1 nghìn tỷ token \\
+Thế mạnh & Truy vấn, zero-shot classification & Captioning, VQA & OCR, tài liệu, grounding, video \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ================================================================
+\section{Phần B -- Tìm hiểu chuyên sâu Qwen2.5-VL}
+
+\subsection{Kiến trúc tổng thể}
+
+Hình~\ref{fig:arch} minh họa kiến trúc Qwen2.5-VL. Ảnh đầu vào được chia thành các patch, mã hóa
+bởi Vision Encoder, gộp và chiếu sang không gian nhúng của LLM bởi MLP Merger, sau đó được
+nối với token văn bản và đưa vào LLM để sinh câu trả lời.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.6cm,
+  box/.style={draw, rounded corners, align=center, minimum height=1cm, font=\small},
+  frozen/.style={box, fill=blue!10},
+  train/.style={box, fill=orange!20},
+  data/.style={box, fill=gray!10, rounded corners=0pt},
+  arr/.style={-{Stealth[length=2.5mm]}, thick}
+]
+\node[data] (img) {Ảnh hóa đơn\\$H\times W$ (giữ tỷ lệ gốc)};
+\node[data, right=of img] (patch) {Chia patch\\$14\times14$};
+\node[frozen, right=of patch, minimum width=3.2cm] (vit) {Vision Encoder (ViT)\\window attention\\+ 2D-RoPE};
+\node[frozen, below=1.1cm of vit] (merger) {MLP Merger\\gộp $2\times2$ patch $\rightarrow$ 1 token};
+\node[data, left=1.6cm of merger] (prompt) {Prompt văn bản\\(schema JSON)};
+\node[train, below=1.1cm of merger, minimum width=7.5cm] (llm) {LLM Qwen2.5 (decoder-only) + M-RoPE\\
+\footnotesize LoRA được gắn vào các lớp chiếu attention và MLP};
+\node[data, below=of llm] (out) {\texttt{\{"menu": [...], "sub\_total": \{...\}, "total": \{...\}\}}};
+
+\draw[arr] (img) -- (patch);
+\draw[arr] (patch) -- (vit);
+\draw[arr] (vit) -- node[right, font=\footnotesize]{đặc trưng patch} (merger);
+\draw[arr] (merger) -- node[right, font=\footnotesize]{token ảnh} (llm);
+\draw[arr] (prompt) |- ($(llm.north west)!0.2!(llm.north east)+(0,0.5)$) -- ($(llm.north west)!0.2!(llm.north east)$);
+\draw[arr] (llm) -- (out);
+
+\node[frozen, minimum height=0.5cm, font=\footnotesize, below left=0.3cm and -2.2cm of out] (k1) {đóng băng};
+\node[train, minimum height=0.5cm, font=\footnotesize, right=0.3cm of k1] (k2) {được fine-tune (LoRA)};
+\end{tikzpicture}
+\caption{Kiến trúc Qwen2.5-VL và cấu hình fine-tune của nhóm. Màu xanh: thành phần được giữ
+nguyên; màu cam: thành phần được gắn LoRA và huấn luyện.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Luồng xử lý dữ liệu từ đầu vào đến đầu ra}
+\begin{enumerate}[nosep]
+  \item \textbf{Tiền xử lý ảnh.} Ảnh được thay đổi kích thước sao cho chiều cao và chiều rộng là bội
+        số của 28 và tổng số điểm ảnh nằm trong khoảng $[\texttt{min\_pixels}, \texttt{max\_pixels}]$,
+        nhưng \emph{giữ gần đúng tỷ lệ khung hình gốc}. Đây là điểm quan trọng với hóa đơn vốn
+        thường dài và hẹp.
+  \item \textbf{Chia patch.} Ảnh được chia thành các patch $14\times14$ điểm ảnh. Ảnh $H\times W$
+        cho $(H/14)\times(W/14)$ patch.
+  \item \textbf{Vision Encoder.} Các patch được mã hóa bởi ViT thành vector đặc trưng.
+  \item \textbf{MLP Merger.} Mỗi nhóm $2\times2$ patch kề nhau được nối lại và chiếu bằng MLP hai
+        lớp thành \emph{một} token có số chiều bằng số chiều ẩn của LLM. Như vậy mỗi token ảnh
+        tương ứng một vùng $28\times28$ điểm ảnh, và số token ảnh xấp xỉ $HW/784$.
+  \item \textbf{Ghép chuỗi.} Token ảnh được đặt giữa hai token đặc biệt
+        \texttt{<|vision\_start|>} và \texttt{<|vision\_end|>}, nối với token của câu lệnh theo
+        mẫu hội thoại (chat template).
+  \item \textbf{LLM.} Chuỗi được xử lý bởi LLM decoder-only. Vị trí của mỗi token được mã hóa bằng
+        M-RoPE (Mục~\ref{sec:fusion}).
+  \item \textbf{Sinh đầu ra.} LLM sinh từng token văn bản theo kiểu tự hồi quy cho đến khi gặp token
+        kết thúc. Trong ứng dụng của nhóm, đầu ra là một chuỗi JSON.
+\end{enumerate}
+
+Ví dụ với cấu hình của nhóm ($\texttt{max\_pixels} = 1024\times28\times28$), một hóa đơn được
+biểu diễn bằng tối đa 1024 token ảnh, so với 32 token của BLIP-2.
+
+\subsection{Vai trò của các thành phần}
+
+\paragraph{Vision Encoder.}
+Qwen2.5-VL dùng một ViT khoảng 675 triệu tham số, được thiết kế lại so với các ViT tiêu chuẩn:
+\begin{itemize}[nosep]
+  \item \emph{Độ phân giải động (native dynamic resolution)}: không thay đổi kích thước ảnh về một
+        kích thước cố định; ảnh lớn cho nhiều token hơn, ảnh nhỏ cho ít token hơn.
+  \item \emph{Window attention}: phần lớn các tầng chỉ tính attention trong cửa sổ cục bộ
+        (khoảng $112\times112$ điểm ảnh, tức $8\times8$ patch), chỉ 4 tầng dùng full attention.
+        Chi phí tính toán vì vậy tăng gần tuyến tính theo số patch thay vì bình phương, giúp xử
+        lý được ảnh độ phân giải cao.
+  \item \emph{2D-RoPE}: mã hóa vị trí quay theo cả hai chiều cao và rộng, giúp mô hình biết vị trí
+        không gian của từng patch.
+  \item Dùng RMSNorm và SwiGLU giống LLM Qwen2.5 để hai phần tương thích tốt hơn.
+  \item Với video, hai khung hình liên tiếp được gộp thành một patch 3D $2\times14\times14$.
+\end{itemize}
+Vai trò: biến điểm ảnh thành đặc trưng ngữ nghĩa và không gian (chữ, bố cục, đối tượng).
+
+\paragraph{Language Model.}
+LLM là Qwen2.5 dạng decoder-only Transformer. Phiên bản 3B có 36 tầng, kích thước ẩn 2048 và dùng
+Grouped-Query Attention. LLM đảm nhận việc hiểu câu lệnh, suy luận trên token ảnh và sinh câu
+trả lời. Trong bài toán hóa đơn, LLM quyết định chuỗi ký tự nào là tên món, chuỗi nào là giá,
+và tổ chức chúng thành JSON đúng cấu trúc.
+
+\paragraph{Projection Layer / Connector -- MLP Merger.}
+Merger gồm hai lớp tuyến tính, có hai nhiệm vụ: (i) \emph{nén} số token đi 4 lần bằng cách gộp
+$2\times2$ patch, giảm chi phí cho LLM; (ii) \emph{chiếu} đặc trưng ảnh sang không gian nhúng của
+LLM để LLM ``đọc'' token ảnh như token từ. Đây là cách nối đơn giản hơn Q-Former của BLIP-2
+nhưng giữ được nhiều thông tin hơn.
+
+\paragraph{Cross-modal Alignment và Fusion Mechanism.}
+\label{sec:fusion}
+Qwen2.5-VL dùng early fusion: token ảnh và token văn bản nằm trong cùng một chuỗi, và
+self-attention của LLM cho phép mọi token văn bản chú ý trực tiếp tới mọi token ảnh. Để LLM biết
+vị trí không gian và thời gian của token ảnh, mô hình dùng \emph{Multimodal RoPE (M-RoPE)}:
+vector nhúng vị trí quay được chia làm ba thành phần ứng với \emph{thời gian}, \emph{chiều cao}
+và \emph{chiều rộng}. Token văn bản dùng cùng một chỉ số cho cả ba thành phần (tương đương RoPE
+1D thông thường), còn token ảnh dùng tọa độ hàng và cột thật của nó. Ở Qwen2.5-VL, chỉ số thời
+gian của video được căn theo thời gian thực (giây), giúp định vị sự kiện. Ngoài ra, mô hình
+được huấn luyện để biểu diễn hộp bao bằng tọa độ tuyệt đối theo kích thước ảnh thật thay vì
+tọa độ chuẩn hóa.
+
+\subsection{Phương pháp và dữ liệu huấn luyện}
+\paragraph{Tiền huấn luyện} trên khoảng 4{,}1 nghìn tỷ token (Qwen2-VL dùng khoảng 1{,}2 nghìn tỷ),
+gồm ba giai đoạn:
+\begin{enumerate}[nosep]
+  \item Chỉ huấn luyện Vision Encoder trên dữ liệu chú thích ảnh, kiến thức thị giác và OCR, để căn
+        chỉnh đặc trưng ảnh với ngôn ngữ.
+  \item Mở toàn bộ tham số, huấn luyện trên dữ liệu đa dạng: ảnh--văn bản xen kẽ, VQA, tài liệu, OCR,
+        grounding, video, dữ liệu tác tử.
+  \item Tăng độ dài ngữ cảnh (đến 32.768 token) với video dài, tài liệu dài và dữ liệu tác tử.
+\end{enumerate}
+\paragraph{Hậu huấn luyện} gồm Supervised Fine-Tuning (SFT) trên dữ liệu hướng dẫn (khoảng 2 triệu
+mẫu, gồm văn bản thuần và đa phương thức) và Direct Preference Optimization (DPO) để căn chỉnh
+theo sở thích con người. Trong giai đoạn này Vision Encoder được đóng băng.
+
+\paragraph{Liên hệ với thực nghiệm của nhóm.}
+Vì Vision Encoder đã được huấn luyện kỹ cho OCR và tài liệu, nhóm giữ nguyên nó và chỉ gắn LoRA
+vào LLM. Giả thuyết là mô hình gốc đã ``đọc'' được hóa đơn, điều còn thiếu là \emph{tuân theo
+đúng quy ước nhãn} của tập dữ liệu. Kết quả ở Mục~\ref{sec:results} ủng hộ giả thuyết này:
+mô hình zero-shot đọc đúng tổng tiền 93{,}7\% nhưng precision chỉ 0{,}381 vì sinh nhiều trường
+không có trong nhãn.
+
+% ================================================================
+\section{Phần C -- Ứng dụng: trích xuất thông tin từ ảnh hóa đơn}
+
+\subsection{Mô tả bài toán}
+\textbf{Đầu vào}: ảnh chụp hoặc ảnh quét của một hóa đơn bán lẻ.
+\textbf{Đầu ra}: một đối tượng JSON gồm các nhóm trường:
+\begin{itemize}[nosep]
+  \item \texttt{menu}: danh sách món hàng, mỗi món có tên (\texttt{nm}), mã (\texttt{num}),
+        đơn giá (\texttt{unitprice}), số lượng (\texttt{cnt}), thành tiền (\texttt{price}), món phụ
+        (\texttt{sub}),~\ldots
+  \item \texttt{void\_menu}: các món bị hủy.
+  \item \texttt{sub\_total}: tạm tính, giảm giá, phí dịch vụ, thuế,~\ldots
+  \item \texttt{total}: tổng tiền, tiền mặt, tiền thối, thanh toán thẻ, số lượng món,~\ldots
+\end{itemize}
+Mô hình chỉ được xuất các trường thực sự xuất hiện trên hóa đơn và phải chép nguyên văn giá trị
+như in trên hóa đơn.
+
+\subsection{Tập dữ liệu}
+Nhóm sử dụng \textbf{CORD-v2}~\cite{cord} (Consolidated Receipt Dataset), phiên bản trên Hugging
+Face \texttt{naver-clova-ix/cord-v2}. Tập dữ liệu gồm 1.000 ảnh hóa đơn từ các cửa hàng và nhà
+hàng ở Indonesia, chia thành 800 ảnh huấn luyện, 100 ảnh validation và 100 ảnh test. Mỗi ảnh
+có nhãn dạng JSON phân cấp (\texttt{gt\_parse}), được nhóm dùng trực tiếp làm đầu ra mục tiêu.
+Ảnh được chụp bằng điện thoại trong điều kiện thực tế: nghiêng, nhăn, ánh sáng không đều. Đơn
+vị tiền tệ là Rupiah với dấu chấm hoặc dấu phẩy phân cách hàng nghìn.
+
+\todo{Thêm 1--2 ảnh mẫu của CORD-v2 kèm nhãn JSON (lấy từ cell error analysis).}
+
+\subsection{Phương pháp}
+
+\paragraph{Câu lệnh (prompt).}
+Cả mô hình zero-shot và mô hình fine-tune dùng chung một câu lệnh mô tả lược đồ JSON ở trên, yêu
+cầu bỏ qua trường không xuất hiện và chép nguyên văn giá trị. Dùng chung câu lệnh đảm bảo so
+sánh công bằng.
+
+\paragraph{Fine-tune bằng LoRA.}
+LoRA~\cite{lora} (Low-Rank Adaptation) giữ nguyên ma trận trọng số $W_0 \in \mathbb{R}^{d\times k}$
+và học thêm một phần cập nhật hạng thấp:
+\begin{equation}
+W = W_0 + \frac{\alpha}{r}\, B A,\qquad B\in\mathbb{R}^{d\times r},\; A\in\mathbb{R}^{r\times k},\; r \ll \min(d,k).
+\end{equation}
+Nhóm gắn LoRA vào bảy lớp chiếu của mỗi tầng LLM (\texttt{q\_proj}, \texttt{k\_proj},
+\texttt{v\_proj}, \texttt{o\_proj}, \texttt{gate\_proj}, \texttt{up\_proj}, \texttt{down\_proj}),
+không gắn vào Vision Encoder và Merger. Với $r=16$ và 36 tầng, số tham số huấn luyện là
+29.933.568, tức 0{,}79\% tổng số 3{,}78 tỷ tham số.
+
+\paragraph{Hàm mất mát.}
+Mỗi mẫu huấn luyện là một lượt hội thoại: người dùng gửi ảnh và câu lệnh, trợ lý trả lời bằng
+chuỗi JSON nhãn. Hàm mất mát cross-entropy chỉ được tính trên các token của câu trả lời; token
+của ảnh, câu lệnh và phần đệm (padding) được gán nhãn $-100$ để bỏ qua.
+
+\begin{table}[h]
+\centering
+\caption{Cấu hình huấn luyện}
+\begin{tabular}{ll}
+\toprule
+Mô hình gốc & Qwen2.5-VL-3B-Instruct \\
+LoRA & $r=16$, $\alpha=32$, dropout 0{,}05 \\
+Optimizer & AdamW, learning rate $10^{-4}$, cosine schedule, warmup 5\% \\
+Batch size & 1 $\times$ gradient accumulation 8 (batch hiệu dụng 8) \\
+Số epoch & 3 (300 bước) \\
+Độ chính xác số & bfloat16, gradient checkpointing \\
+Giới hạn ảnh & $256\times28^2 \le$ số điểm ảnh $\le 1024\times28^2$ \\
+Giải mã & Greedy, tối đa 1024 token mới \\
+Phần cứng & 1 GPU NVIDIA L4 24\,GB (Google Colab) \\
+Bộ nhớ GPU tối đa & khoảng 10{,}9\,GiB \\
+Thời gian huấn luyện & \todo{điền thời gian thực tế, ước tính khoảng 1 giờ} \\
+Thư viện & PyTorch, Transformers 4.57, PEFT, Datasets, Gradio \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Phương pháp đánh giá}
+\begin{itemize}[nosep]
+  \item \textbf{Field F1 (micro)}: JSON được ``làm phẳng'' thành các cặp (đường dẫn khóa, giá trị),
+        ví dụ (\texttt{menu.nm}, \texttt{ICE TEA}); chỉ số thứ tự trong danh sách được bỏ qua. Một
+        cặp dự đoán được tính đúng nếu trùng khớp với một cặp trong nhãn. Precision, recall và F1
+        được tính gộp trên toàn tập test.
+  \item \textbf{Total price accuracy}: tỷ lệ hóa đơn có \texttt{total.total\_price} dự đoán đúng sau khi
+        chỉ giữ lại chữ số.
+  \item \textbf{Valid JSON}: tỷ lệ đầu ra phân tích được thành JSON.
+  \item \textbf{CER}: khoảng cách Levenshtein giữa chuỗi JSON chuẩn hóa của dự đoán và của nhãn,
+        chia cho độ dài nhãn. CER có thể lớn hơn 1 khi dự đoán dài hơn nhiều so với nhãn.
+\end{itemize}
+Lưu ý: cách tính Field F1 của nhóm tương tự nhưng không hoàn toàn giống cách tính trong các bài
+báo về CORD (ví dụ Donut~\cite{donut}), nên chỉ dùng để so sánh nội bộ giữa các mô hình trong
+báo cáo này.
+
+\subsection{Kết quả}
+\label{sec:results}
+
+\begin{table}[h]
+\centering
+\caption{Kết quả trên tập test CORD-v2 (100 hóa đơn). $\uparrow$: càng cao càng tốt, $\downarrow$: càng thấp càng tốt.}
+\label{tab:results}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Mô hình & F1 $\uparrow$ & Precision $\uparrow$ & Recall $\uparrow$ & Total acc. $\uparrow$ & Valid JSON $\uparrow$ & CER $\downarrow$ & s/ảnh \\
+\midrule
+Qwen2.5-VL-3B zero-shot & 0{,}491 & 0{,}381 & 0{,}689 & 0{,}937 & \textbf{1{,}000} & 1{,}300 & 7{,}56 \\
+Qwen2.5-VL-3B + LoRA & \textbf{0{,}853} & \textbf{0{,}881} & \textbf{0{,}826} & \textbf{0{,}958} & 0{,}990 & \textbf{0{,}053} & \textbf{6{,}62} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{loss.png}
+\caption{Train loss và validation loss trong quá trình fine-tune (300 bước, 3 epoch).}
+\label{fig:loss}
+\end{figure}
+
+\paragraph{Nhận xét.}
+\begin{itemize}
+  \item Fine-tune cải thiện Field F1 từ 0{,}491 lên 0{,}853 (+36{,}2 điểm). Mức cải thiện lớn nhất
+        nằm ở precision (+50 điểm): mô hình gốc sinh rất nhiều trường không có trong nhãn, còn mô
+        hình fine-tune học được chỉ xuất các trường thực sự có trên hóa đơn.
+  \item Mô hình gốc đã đọc tổng tiền đúng 93{,}7\%, cho thấy khả năng OCR của Qwen2.5-VL rất tốt
+        ngay từ đầu. Fine-tune chỉ cải thiện nhẹ chỉ số này (lên 95{,}8\%). Điều này ủng hộ lựa
+        chọn đóng băng Vision Encoder: phần cần điều chỉnh là cách LLM tổ chức đầu ra, không phải
+        khả năng nhìn.
+  \item CER giảm khoảng 25 lần (1{,}300 xuống 0{,}053): đầu ra của mô hình fine-tune gần như trùng
+        khớp với nhãn ở mức ký tự. Thời gian suy luận cũng giảm (7{,}56 xuống 6{,}62 giây/ảnh) vì
+        đầu ra ngắn hơn.
+  \item Tỷ lệ JSON hợp lệ giảm nhẹ từ 100\% xuống 99\% (1 hóa đơn). Đây là trường hợp duy nhất mô
+        hình fine-tune kém hơn mô hình gốc, được phân tích ở Mục~\ref{sec:errors}.
+  \item Hình~\ref{fig:loss}: train loss giảm nhanh trong khoảng 25 bước đầu (từ 0{,}36 xuống
+        0{,}08), cho thấy mô hình học quy ước nhãn rất nhanh. Validation loss giảm từ 0{,}043
+        (epoch 1) xuống 0{,}036 (epoch 2) rồi gần như không đổi ở epoch 3, trong khi train loss
+        tiếp tục giảm. Đây là dấu hiệu bắt đầu overfit nhẹ; 2 epoch có thể là đủ.
+\end{itemize}
+
+\subsection{Phân tích lỗi}
+\label{sec:errors}
+
+\paragraph{Lỗi của mô hình zero-shot.}
+Bảng~\ref{tab:zs-example} so sánh đầu ra zero-shot với nhãn trên hóa đơn số 0 của tập test. Mô hình
+gốc đọc đúng hầu hết tên món và các con số chính, nhưng mắc ba kiểu lỗi:
+\begin{enumerate}[nosep]
+  \item \textbf{Bịa trường không có trên hóa đơn}: điền \texttt{cashprice}, \texttt{emoneyprice},
+        \texttt{service\_price: "0.000"}, \texttt{changeprice: "0.000"},~\ldots{} dù câu lệnh đã yêu
+        cầu bỏ qua trường không xuất hiện. Đây là nguyên nhân chính khiến precision thấp.
+  \item \textbf{Sai cấu trúc}: tự tạo một khối \texttt{sub} ở cấp ngoài cùng chứa dòng giảm giá và thuế.
+  \item \textbf{Sai quy ước và đọc nhầm}: \texttt{menuqty\_cnt: "2"} trong khi nhãn là \texttt{"2.00"};
+        mã món \texttt{901015} thay vì \texttt{901016}.
+\end{enumerate}
+
+\begin{table}[h]
+\centering
+\caption{Hóa đơn số 0 trong tập test: đầu ra zero-shot (rút gọn) và nhãn}
+\label{tab:zs-example}
+\begin{minipage}[t]{0.49\textwidth}
+\textbf{Zero-shot}
+\begin{lstlisting}
+{"menu": [{"nm": "-TICKET CP",
+   "num": "901015", "unitprice": "60.000",
+   "cnt": "2", "discountprice": "-60.000",
+   "price": "60.000", "itemsubtotal": "60.000"}],
+ "sub": [{"nm": "TOTAL DISC $", ...},
+         {"nm": "TAX", ...}],
+ "sub_total": {"subtotal_price": "60.000",
+   "discount_price": "-60.000",
+   "service_price": "0.000",
+   "othersvc_price": "0.000",
+   "tax_price": "5.455", "etc": "0.000"},
+ "total": {"total_price": "60.000",
+   "total_etc": "0.000", "cashprice": "60.000",
+   "changeprice": "0.000",
+   "creditcardprice": "60.000",
+   "emoneyprice": "60.000",
+   "menutype_cnt": "1", "menuqty_cnt": "2"}}
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\textbf{Nhãn (ground truth)}
+\begin{lstlisting}
+{"menu": {"nm": "-TICKET CP",
+   "num": "901016", "cnt": "2",
+   "price": "60.000",
+   "itemsubtotal": "60.000"},
+ "sub_total": {"subtotal_price": "60.000",
+   "discount_price": "-60.000",
+   "tax_price": "5.455"},
+ "total": {"total_price": "60.000",
+   "creditcardprice": "60.000",
+   "menuqty_cnt": "2.00"}}
+\end{lstlisting}
+\end{minipage}
+\end{table}
+
+\paragraph{Các trường hợp cải thiện mạnh nhất.}
+Tính F1 trên từng hóa đơn, các hóa đơn số 34, 35, 72 và 81 cải thiện từ 0{,}11--0{,}33 (zero-shot)
+lên 1{,}00 (fine-tune, đúng hoàn toàn); hóa đơn số 50 từ 0{,}22 lên 0{,}88.
+
+\todo{Chèn ảnh hóa đơn số 34 và đầu ra trước/sau từ \texttt{show(34)}; mô tả mô hình gốc sai gì và
+mô hình fine-tune sửa được gì.}
+
+\paragraph{Trường hợp JSON không hợp lệ (hóa đơn số 59).}
+Đây là trường hợp duy nhất mô hình fine-tune kém hơn mô hình gốc (F1 từ 0{,}65 xuống 0, do đầu ra
+không phân tích được thành JSON nên không chấm được trường nào).
+\todo{Điền nguyên nhân sau khi xem đầu ra: bị cắt ở giới hạn 1024 token, hay mô hình sinh lặp?
+Đề xuất cách khắc phục: tăng \texttt{max\_new\_tokens}, phạt lặp (repetition penalty) hoặc sửa JSON
+tự động.}
+
+\paragraph{Các trường hợp vẫn còn kém.}
+Các hóa đơn số 39, 91, 61 và 70 vẫn có F1 thấp sau fine-tune (0{,}29--0{,}50).
+\todo{Xem \texttt{show(39)} và mô tả nguyên nhân: ảnh mờ hoặc nghiêng, hóa đơn dài, bố cục lạ, nhiều
+món phụ, hay nhãn có vấn đề?}
+
+\subsection{Ứng dụng demo}
+Ứng dụng được xây dựng bằng Gradio (\texttt{app.py}). Người dùng tải ảnh hóa đơn lên, chọn mô hình
+(\emph{Fine-tuned (LoRA)} hoặc \emph{Base model (zero-shot)}) và bấm \emph{Extract}. Giao diện hiển
+thị tổng tiền, bảng các món hàng, JSON đầy đủ và đầu ra thô của mô hình. Hai chế độ dùng chung một
+mô hình đã nạp: chế độ zero-shot tạm thời tắt LoRA adapter, nên không cần nạp hai mô hình vào bộ nhớ.
+
+\todo{Chèn ảnh chụp màn hình demo: cùng một hóa đơn ở hai chế độ Base và Fine-tuned.}
+
+\todo{Thử nghiệm thực tế: chạy demo trên 3--5 hóa đơn tự chụp (ví dụ hóa đơn siêu thị, quán cà phê ở
+Việt Nam), chèn ảnh và nhận xét. Lưu ý mô hình được fine-tune trên hóa đơn Indonesia nên có thể kém
+hơn trên hóa đơn tiếng Việt.}
+
+\subsection{Mã nguồn}
+Mã nguồn được công bố tại \url{https://github.com/Wuaan2/receipt-vlm}, gồm:
+\begin{itemize}[nosep]
+  \item \texttt{receipt\_vlm/}: câu lệnh, nạp dữ liệu, nạp mô hình và các chỉ số đánh giá.
+  \item \texttt{scripts/train.py}: fine-tune LoRA; \texttt{scripts/infer.py}: suy luận và đánh giá;
+        \texttt{scripts/compare.py}, \texttt{scripts/plot\_loss.py}: tổng hợp kết quả.
+  \item \texttt{app.py}: ứng dụng demo Gradio.
+  \item \texttt{notebooks/receipt\_vlm.ipynb}: notebook chạy toàn bộ quy trình trên Google Colab.
+  \item \texttt{tests/}: kiểm thử đơn vị cho các chỉ số đánh giá.
+\end{itemize}
+
+% ================================================================
+\section{Kết luận và hướng phát triển}
+
+\subsection{Kết luận}
+Nhóm đã tìm hiểu tổng quan về Multi-modal Learning và VLM, khảo sát CLIP, BLIP-2, Qwen2.5-VL và phân
+tích chuyên sâu kiến trúc Qwen2.5-VL. Thực nghiệm cho thấy fine-tune bằng LoRA, chỉ với 800 ảnh và
+0{,}79\% tham số, cải thiện Field F1 từ 0{,}491 lên 0{,}853 trên CORD-v2. Phân tích cho thấy mô hình
+gốc đã có khả năng đọc chữ tốt; điều fine-tune mang lại chủ yếu là giúp mô hình tuân thủ đúng định
+dạng và quy ước nhãn, hạn chế hiện tượng bịa thông tin.
+
+\subsection{Hạn chế}
+\begin{itemize}[nosep]
+  \item CORD-v2 là hóa đơn Indonesia; mô hình chưa được đánh giá có hệ thống trên hóa đơn tiếng Việt.
+  \item Tập test chỉ có 100 ảnh, nên các chỉ số có độ dao động đáng kể.
+  \item Cách tính Field F1 không hoàn toàn giống các bài báo, nên chưa so sánh trực tiếp được với
+        các phương pháp khác như Donut.
+  \item Mỗi cấu hình chỉ được huấn luyện một lần, chưa khảo sát ảnh hưởng của siêu tham số (hạng LoRA,
+        số epoch, độ phân giải ảnh).
+  \item Mô hình đôi khi sinh JSON không hợp lệ và không cung cấp độ tin cậy cho từng trường.
+\end{itemize}
+
+\subsection{Hướng phát triển}
+\begin{itemize}[nosep]
+  \item Fine-tune trên dữ liệu hóa đơn tiếng Việt (ví dụ MC-OCR 2021) để ứng dụng thực tế tại Việt Nam.
+  \item So sánh với các mô hình khác (Florence-2, Donut, Qwen2.5-VL-7B, Qwen3-VL) và các cấu hình LoRA
+        khác (gắn LoRA cả vào Merger hoặc Vision Encoder).
+  \item Dùng giải mã có ràng buộc (constrained decoding) theo JSON schema để đảm bảo đầu ra luôn hợp lệ.
+  \item Lượng tử hóa (4-bit) để chạy trên GPU nhỏ hơn hoặc thiết bị biên.
+\end{itemize}
+
+% ================================================================
+\section*{Phân công công việc}
+\addcontentsline{toc}{section}{Phân công công việc}
+\todo{Bảng phân công công việc của từng thành viên.}
+
+% ================================================================
+\begin{thebibliography}{9}
+\addcontentsline{toc}{section}{Tài liệu tham khảo}
+
+\bibitem{qwen25vl} S. Bai, K. Chen, X. Liu, et al.
+  \emph{Qwen2.5-VL Technical Report}. arXiv:2502.13923, 2025.
+
+\bibitem{clip} A. Radford, J. W. Kim, C. Hallacy, et al.
+  \emph{Learning Transferable Visual Models From Natural Language Supervision}. ICML, 2021.
+
+\bibitem{blip2} J. Li, D. Li, S. Savarese, S. Hoi.
+  \emph{BLIP-2: Bootstrapping Language-Image Pre-training with Frozen Image Encoders and Large
+  Language Models}. ICML, 2023.
+
+\bibitem{lora} E. J. Hu, Y. Shen, P. Wallis, et al.
+  \emph{LoRA: Low-Rank Adaptation of Large Language Models}. ICLR, 2022.
+
+\bibitem{cord} S. Park, S. Shin, B. Lee, et al.
+  \emph{CORD: A Consolidated Receipt Dataset for Post-OCR Parsing}. Document Intelligence Workshop,
+  NeurIPS, 2019.
+
+\bibitem{donut} G. Kim, T. Hong, M. Yim, et al.
+  \emph{OCR-free Document Understanding Transformer}. ECCV, 2022.
+
+\bibitem{qwen2vl} P. Wang, S. Bai, S. Tan, et al.
+  \emph{Qwen2-VL: Enhancing Vision-Language Model's Perception of the World at Any Resolution}.
+  arXiv:2409.12191, 2024.
+
+\bibitem{llava} H. Liu, C. Li, Q. Wu, Y. J. Lee.
+  \emph{Visual Instruction Tuning}. NeurIPS, 2023.
+
+\bibitem{hf} T. Wolf, L. Debut, V. Sanh, et al.
+  \emph{Transformers: State-of-the-Art Natural Language Processing}. EMNLP (Demos), 2020.
+
+\end{thebibliography}
+
+\end{document}
